@@ -124,6 +124,7 @@ async function synthesizeMandarinWithGenerateContent(
     model: 'gemini-2.5-flash-preview-tts',
     contents: `Read the following Mandarin Chinese word or sentence aloud once, with no extra words: ${text}`,
     config: {
+      abortSignal: AbortSignal.timeout(15_000),
       responseModalities: ['AUDIO'],
       speechConfig: {
         voiceConfig: {
@@ -283,18 +284,18 @@ async function synthesizeMandarinReliable(
 ): Promise<Buffer> {
   const errors: string[] = [];
 
-  try {
-    return await synthesizeMandarinWithGenerateContent(ai, text, voiceName);
-  } catch (err: unknown) {
-    errors.push(`flash-tts: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       return await synthesizeMandarinWithLive(ai, liveModel, text, voiceName);
     } catch (err: unknown) {
       errors.push(`live-${attempt}: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  try {
+    return await synthesizeMandarinWithGenerateContent(ai, text, voiceName);
+  } catch (err: unknown) {
+    errors.push(`flash-tts: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   throw new Error(`All TTS attempts failed (${errors.join(' | ')})`);
