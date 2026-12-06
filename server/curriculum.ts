@@ -227,13 +227,21 @@ function resolvePersonaIdForRole(role: PersonaRoleHint, userId = DEFAULT_USER_ID
 
 export function getSeasonalContext(now: Date = new Date()) {
   const month = now.getMonth() + 1;
+  const TZ = 'Europe/Berlin';
   const dateDe = now.toLocaleDateString('de-DE', {
+    timeZone: TZ,
     weekday: 'long',
     year: 'numeric',
     month: 'long',
     day: 'numeric',
   });
-  const monthNameDe = now.toLocaleDateString('de-DE', { month: 'long' });
+  const monthNameDe = now.toLocaleDateString('de-DE', { timeZone: TZ, month: 'long' });
+  const weekdayIdx = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(
+    now.toLocaleDateString('en-US', { timeZone: TZ, weekday: 'short' })
+  );
+  const isWeekend = weekdayIdx === 0 || weekdayIdx === 6;
+  const weekdayZh = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][weekdayIdx];
+  const timeDe = now.toLocaleTimeString('de-DE', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
 
   let seasonDe = 'Frühling';
   let seasonalTopics: string[] = [];
@@ -265,7 +273,7 @@ export function getSeasonalContext(now: Date = new Date()) {
     ];
   }
 
-  return { dateDe, monthNameDe, seasonDe, seasonalTopics };
+  return { dateDe, monthNameDe, seasonDe, seasonalTopics, isWeekend, weekdayZh, timeDe };
 }
 
 function sanitizeRecentTopics(topics: string[]): string[] {

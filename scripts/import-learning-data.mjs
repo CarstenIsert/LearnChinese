@@ -181,23 +181,36 @@ async function main() {
       }
 
       // 5. vocabulary
+      const hasTimesForgotten = sourceDb
+        .prepare("SELECT 1 FROM pragma_table_info('vocabulary') WHERE name = 'times_forgotten'")
+        .get();
+      const targetHasTimesForgotten = targetDb
+        .prepare("SELECT 1 FROM pragma_table_info('vocabulary') WHERE name = 'times_forgotten'")
+        .get();
       const vocab = sourceDb
         .prepare(
           `SELECT simplified_hanzi, pinyin, german, taiwan_note, example_hanzi, example_pinyin,
                   example_de, stability, streak, times_recognized, times_used_actively,
+                  ${hasTimesForgotten ? 'times_forgotten' : '0 AS times_forgotten'},
                   next_review_at, last_reviewed_at, created_at
            FROM vocabulary WHERE user_id = ? ORDER BY id ASC`
         )
         .all(sourceUserId);
       const insertVocab = targetDb.prepare(
-        `INSERT INTO vocabulary (
-           user_id, simplified_hanzi, pinyin, german, taiwan_note, example_hanzi, example_pinyin,
-           example_de, stability, streak, times_recognized, times_used_actively,
-           next_review_at, last_reviewed_at, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        targetHasTimesForgotten
+          ? `INSERT INTO vocabulary (
+               user_id, simplified_hanzi, pinyin, german, taiwan_note, example_hanzi, example_pinyin,
+               example_de, stability, streak, times_recognized, times_used_actively, times_forgotten,
+               next_review_at, last_reviewed_at, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          : `INSERT INTO vocabulary (
+               user_id, simplified_hanzi, pinyin, german, taiwan_note, example_hanzi, example_pinyin,
+               example_de, stability, streak, times_recognized, times_used_actively,
+               next_review_at, last_reviewed_at, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const v of vocab) {
-        insertVocab.run(
+        const params = [
           targetUserId,
           v.simplified_hanzi,
           v.pinyin,
@@ -210,10 +223,12 @@ async function main() {
           v.streak,
           v.times_recognized,
           v.times_used_actively,
-          v.next_review_at,
-          v.last_reviewed_at,
-          v.created_at
-        );
+        ];
+        if (targetHasTimesForgotten) {
+          params.push(v.times_forgotten ?? 0);
+        }
+        params.push(v.next_review_at, v.last_reviewed_at, v.created_at);
+        insertVocab.run(...params);
       }
 
       // 6. curriculum_scenarios

@@ -108,6 +108,7 @@ export function initDatabase() {
       streak INTEGER NOT NULL DEFAULT 0,
       times_recognized INTEGER NOT NULL DEFAULT 0,
       times_used_actively INTEGER NOT NULL DEFAULT 0,
+      times_forgotten INTEGER NOT NULL DEFAULT 0,
       next_review_at TEXT NOT NULL DEFAULT (datetime('now')),
       last_reviewed_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -210,6 +211,10 @@ export function initDatabase() {
       SET onboarding_completed = 1
       WHERE user_id IN (SELECT DISTINCT user_id FROM sessions)
     `);
+  }
+
+  if (!hasColumn('vocabulary', 'times_forgotten')) {
+    db.exec(`ALTER TABLE vocabulary ADD COLUMN times_forgotten INTEGER NOT NULL DEFAULT 0`);
   }
 
   seedUserWorkspace(DEFAULT_USER_ID, { useLocalSeed: true });
@@ -1148,7 +1153,11 @@ export function getDueVocabulary(limit = 6, userId = DEFAULT_USER_ID) {
     .prepare(`
       SELECT * FROM vocabulary
       WHERE user_id = ? AND datetime(next_review_at) <= datetime('now', '+2 hours')
-      ORDER BY datetime(next_review_at) ASC, times_used_actively ASC
+      ORDER BY
+        CASE WHEN times_forgotten > 0 AND streak = 0 THEN 0 ELSE 1 END ASC,
+        datetime(next_review_at) ASC,
+        times_forgotten DESC,
+        times_used_actively ASC
       LIMIT ?
     `)
     .all(userId, limit) as Array<{
@@ -1165,8 +1174,25 @@ export function getDueVocabulary(limit = 6, userId = DEFAULT_USER_ID) {
     streak: number;
     times_recognized: number;
     times_used_actively: number;
+    times_forgotten: number;
     next_review_at: string;
+    last_reviewed_at: string | null;
   }>;
+}
+
+export function getProblematicVocabulary(limit = 5, userId = DEFAULT_USER_ID) {
+  return db
+    .prepare(`
+      SELECT * FROM vocabulary
+      WHERE user_id = ?
+        AND times_forgotten > 0
+        AND (streak < 2 OR times_forgotten > times_used_actively OR stability < 4.0)
+      ORDER BY
+        (times_forgotten * 3.0 - streak * 1.5 - times_used_actively * 0.8 - stability * 0.3) DESC,
+        datetime(next_review_at) ASC
+      LIMIT ?
+    `)
+    .all(userId, limit) as ReturnType<typeof getDueVocabulary>;
 }
 
 export function getAllVocabulary(userId = DEFAULT_USER_ID) {
@@ -1236,6 +1262,7 @@ export function recordVocabularyReview(
   let hoursUntilNext = 4;
   let addRecognized = 0;
   let addActive = 0;
+  let addForgotten = 0;
 
   if (outcome === 'used_actively') {
     newStreak += 1;
@@ -1252,6 +1279,7 @@ export function recordVocabularyReview(
     newStreak = 0;
     newStability = Math.max(0.5, word.stability * 0.5);
     hoursUntilNext = 1; // review again soon
+    addForgotten = 1;
   }
 
   db.prepare(`
@@ -1260,10 +1288,20 @@ export function recordVocabularyReview(
         stability = ?,
         times_recognized = times_recognized + ?,
         times_used_actively = times_used_actively + ?,
+        times_forgotten = times_forgotten + ?,
         last_reviewed_at = datetime('now'),
         next_review_at = datetime('now', '+' || ? || ' hours')
     WHERE id = ? AND user_id = ?
-  `).run(newStreak, newStability, addRecognized, addActive, hoursUntilNext, word.id, userId);
+  `).run(
+    newStreak,
+    newStability,
+    addRecognized,
+    addActive,
+    addForgotten,
+    hoursUntilNext,
+    word.id,
+    userId
+  );
 
   return db
     .prepare('SELECT * FROM vocabulary WHERE id = ? AND user_id = ?')

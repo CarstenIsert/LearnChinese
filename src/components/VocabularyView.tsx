@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Eye,
   GraduationCap,
+  HelpCircle,
   List,
   Mic,
   PhoneCall,
@@ -73,17 +75,62 @@ function fisherYatesShuffle<T>(items: T[], seed: number): T[] {
   return copy;
 }
 
+function isProblematicWord(w: VocabularyWord): boolean {
+  const forgotten = w.times_forgotten ?? 0;
+  return (
+    forgotten > 0 &&
+    (w.streak < 2 || forgotten > w.times_used_actively || w.stability < 4.0)
+  );
+}
+
+function getProblemScore(w: VocabularyWord): number {
+  const forgotten = w.times_forgotten ?? 0;
+  return forgotten * 3.0 - w.streak * 1.5 - w.times_used_actively * 0.8 - w.stability * 0.3;
+}
+
+function formatIntervalHoursDe(hours: number): string {
+  if (hours < 24) return `~${Math.max(1, hours)} Std.`;
+  const days = Math.max(1, Math.round(hours / 24));
+  return days === 1 ? '~1 Tag' : `~${days} Tage`;
+}
+
+function getOutcomePreview(w: VocabularyWord) {
+  const recognizedHours = Math.round(Math.min(30, w.stability * 1.5 + 0.5) * 16);
+  const activeHours = Math.round(Math.min(60, w.stability * 2.2 + 1) * 24);
+  return {
+    forgotten: '~1 Std.',
+    recognized: formatIntervalHoursDe(recognizedHours),
+    active: formatIntervalHoursDe(activeHours),
+  };
+}
+
+function formatNextReviewDe(nextReviewAt: string): string {
+  const iso = nextReviewAt.includes('T') ? nextReviewAt : nextReviewAt.replace(' ', 'T') + 'Z';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return 'Unbekannt';
+  const diffHours = (ts - Date.now()) / (1000 * 60 * 60);
+  if (diffHours <= 0) return 'Jetzt fällig';
+  if (diffHours < 24) return `in ~${Math.max(1, Math.round(diffHours))} Std.`;
+  const days = Math.max(1, Math.round(diffHours / 24));
+  return days === 1 ? 'in ~1 Tag' : `in ~${days} Tagen`;
+}
+
 function pickWeakRandomWords(words: VocabularyWord[], count: number): VocabularyWord[] {
   if (words.length === 0) return [];
   const scored = words.map((w) => {
-    // Strongly favor words with low streak, low stability, and few active uses
+    const forgotten = w.times_forgotten ?? 0;
+    const recognized = w.times_recognized ?? 0;
+    const total = recognized + forgotten;
+    const errorRate = total > 0 ? forgotten / total : 0;
+    // Strongly favor words with high error count/rate, low streak, low stability, and few active uses
+    const problemBoost = 1 + forgotten * 2.2 + errorRate * 4.0;
     const streakPenalty = w.streak * 2.5;
     const activePenalty = w.times_used_actively * 0.6;
     const stabilityPenalty = w.stability * 0.15;
     const zeroStreakBoost = w.streak === 0 ? 2.0 : 1.0;
     const weight = Math.max(
       0.01,
-      zeroStreakBoost / (1 + streakPenalty + activePenalty + stabilityPenalty)
+      (zeroStreakBoost * problemBoost) / (1 + streakPenalty + activePenalty + stabilityPenalty)
     );
     // Efraimidis-Spirakis weighted random sampling without replacement
     const key = Math.pow(Math.random() || 1e-9, 1 / weight);
@@ -189,6 +236,8 @@ export function VocabularyView({
   const [shuffleSeed, setShuffleSeed] = useState<number>(0);
   const [weakRandomSeed, setWeakRandomSeed] = useState<number>(1);
   const [weakBatchSize, setWeakBatchSize] = useState<number>(20);
+  const [showSrsHelp, setShowSrsHelp] = useState<boolean>(false);
+  const [listOnlyProblematic, setListOnlyProblematic] = useState<boolean>(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -208,7 +257,22 @@ export function VocabularyView({
   };
 
   useEffect(() => {
-    return () => {
+    const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newVocabHanzi.trim() || !newVocabPinyin.trim() || !newVocabGerman.trim()) return;
+    await onAddVocabulary(
+      newVocabHanzi.trim(),
+      newVocabPinyin.trim(),
+      newVocabGerman.trim()
+    );
+    setNewVocabHanzi('');
+    setNewVocabPinyin('');
+    setNewVocabGerman('');
+  };
+
+  const currentOutcomePreview = currentCard ? getOutcomePreview(currentCard) : null;
+
+  return () => {
       stopMediaTracks();
       stopActiveAudio();
     };
@@ -240,7 +304,9 @@ export function VocabularyView({
         .map((id) => byId.get(id))
         .filter((w): w is VocabularyWord => Boolean(w));
     } else if (deckFilter === 'struggling') {
-      base = allVocabulary.filter((w) => w.streak === 0);
+      base = allVocabulary
+        .filter((w) => w.streak === 0 || isProblematicWord(w))
+        .sort((a, b) => getProblemScore(b) - getProblemScore(a));
     } else {
       base = [...allVocabulary];
     }
@@ -390,15 +456,30 @@ export function VocabularyView({
   };
 
   const filteredVocab = useMemo(() => {
-    if (!vocabSearch.trim()) return allVocabulary;
+    const base = listOnlyProblematic
+      ? allVocabulary
+          .filter(isProblematicWord)
+          .sort((a, b) => getProblemScore(b) - getProblemScore(a))
+      : allVocabulary;
+    if (!vocabSearch.trim()) return base;
     const q = vocabSearch.toLowerCase();
-    return allVocabulary.filter(
+    return base.filter(
       (w) =>
         w.simplified_hanzi.includes(q) ||
         w.pinyin.toLowerCase().includes(q) ||
         w.german.toLowerCase().includes(q)
     );
-  }, [allVocabulary, vocabSearch]);
+  }, [allVocabulary, listOnlyProblematic, vocabSearch]);
+
+  const problematicCount = useMemo(
+    () => allVocabulary.filter(isProblematicWord).length,
+    [allVocabulary]
+  );
+
+  const strugglingCount = useMemo(
+    () => allVocabulary.filter((w) => w.streak === 0 || isProblematicWord(w)).length,
+    [allVocabulary]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -413,10 +494,7 @@ export function VocabularyView({
     setNewVocabGerman('');
   };
 
-  const strugglingCount = useMemo(
-    () => allVocabulary.filter((w) => w.streak === 0).length,
-    [allVocabulary]
-  );
+  const currentOutcomePreview = currentCard ? getOutcomePreview(currentCard) : null;
 
   return (
     <section aria-label="Vokabeln">
@@ -545,6 +623,15 @@ export function VocabularyView({
                 <Shuffle size={14} aria-hidden="true" />{' '}
                 {deckFilter === 'weak_random' ? 'Neue Auswahl' : 'Mischen'}
               </button>
+              <button
+                type="button"
+                className={`partner-pill ${showSrsHelp ? 'active' : ''}`}
+                onClick={() => setShowSrsHelp((s) => !s)}
+                aria-expanded={showSrsHelp}
+              >
+                <HelpCircle size={14} aria-hidden="true" />
+                Wie funktioniert’s?
+              </button>
               {onStartVocabQuiz && trainerDeck.length > 0 && (
                 <button
                   type="button"
@@ -562,6 +649,27 @@ export function VocabularyView({
               )}
             </div>
           </div>
+
+          {showSrsHelp && (
+            <div className="trainer-help-box" role="note">
+              <div>
+                <strong>Vergessen (Nochmal):</strong> Serie wird auf 0 zurückgesetzt, der
+                Fehlerzähler steigt und die Karte kommt in <strong>~1 Std.</strong> wieder.
+                Problematische Wörter werden außerdem automatisch im Live-Gespräch gezielt
+                abgefragt.
+              </div>
+              <div>
+                <strong>Erkannt:</strong> Du konntest das Wort passiv zuordnen (z. B. erst nach dem
+                Aufdecken oder mit Überlegen). Das Wiederholungs-Intervall wächst moderat (Faktor
+                1,5×, max. ~20 Tage) und zählt unter <em>Erkannt</em>.
+              </div>
+              <div>
+                <strong>Sicher gewusst!:</strong> Du wusstest das Wort sofort aktiv aus dem
+                Gedächtnis. Das Intervall wächst deutlich schneller (Faktor 2,2×, bis zu 60 Tage)
+                und zählt für deinen <em>aktiven Wortschatz</em>.
+              </div>
+            </div>
+          )}
 
           {trainerDeck.length === 0 ? (
             <div className="trainer-empty">
@@ -599,10 +707,23 @@ export function VocabularyView({
             currentCard && (
               <div className="trainer-card">
                 <div className="trainer-progress">
-                  <span className="badge badge-gold">
-                    Karte {cardIndex + 1} von {trainerDeck.length}
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="badge badge-gold">
+                      Karte {cardIndex + 1} von {trainerDeck.length}
+                    </span>
+                    {isProblematicWord(currentCard) && (
+                      <span className="badge badge-amber">
+                        <AlertTriangle size={12} aria-hidden="true" /> Problematisch
+                      </span>
+                    )}
+                    {voiceMode && <span className="badge badge-emerald">Sprach-Modus aktiv</span>}
+                  </div>
+                  <span
+                    className="badge"
+                    title={`Nächste geplante Wiederholung: ${formatNextReviewDe(currentCard.next_review_at)}`}
+                  >
+                    Richtig: {currentCard.times_recognized}× (Aktiv: {currentCard.times_used_actively}×) · Falsch: {currentCard.times_forgotten ?? 0}× · Serie: {currentCard.streak}
                   </span>
-                  {voiceMode && <span className="badge badge-emerald">Sprach-Modus aktiv</span>}
                 </div>
 
                 <div className="trainer-front">
@@ -729,8 +850,9 @@ export function VocabularyView({
                       className="btn-primary"
                       style={{ padding: '0.55rem 1.25rem' }}
                       onClick={() => handleRateCard('used_actively')}
+                      title={`Sofort aktiv gewusst → nächste Wiederholung ${currentOutcomePreview?.active ?? ''}`}
                     >
-                      <CheckCircle2 size={16} aria-hidden="true" /> Sicher gewusst
+                      <CheckCircle2 size={16} aria-hidden="true" /> Sicher gewusst ({currentOutcomePreview?.active})
                     </button>
                   </div>
                 ) : (
@@ -795,20 +917,29 @@ export function VocabularyView({
                     <div className="trainer-rating-row">
                       <button
                         type="button"
-                        className="btn-danger"
+                        className="btn-danger trainer-rate-btn"
                         onClick={() => handleRateCard('forgotten')}
                       >
-                        Vergessen (Nochmal)
-                      </button>
-                      <button type="button" onClick={() => handleRateCard('recognized')}>
-                        Erkannt
+                        <span>Vergessen (Nochmal)</span>
+                        <small>{currentOutcomePreview?.forgotten}</small>
                       </button>
                       <button
                         type="button"
-                        className="btn-primary"
+                        className="trainer-rate-btn"
+                        onClick={() => handleRateCard('recognized')}
+                      >
+                        <span>Erkannt</span>
+                        <small>Passiv · {currentOutcomePreview?.recognized}</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary trainer-rate-btn"
                         onClick={() => handleRateCard('used_actively')}
                       >
-                        <CheckCircle2 size={15} aria-hidden="true" /> Sicher gewusst!
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <CheckCircle2 size={15} aria-hidden="true" /> Sicher gewusst!
+                        </span>
+                        <small>Aktiv · {currentOutcomePreview?.active}</small>
                       </button>
                     </div>
                   </div>
@@ -857,8 +988,25 @@ export function VocabularyView({
             <div className="panel-card">
               <h2>Vokabeln durchsuchen</h2>
               <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBlockStart: 0 }}>
-                {dueVocabulary.length} Wörter stehen aktuell zur Wiederholung im Gespräch an.
+                {dueVocabulary.length} Wörter stehen aktuell zur Wiederholung an
+                {problematicCount > 0 ? ` · ${problematicCount} problematisch` : ''}.
               </p>
+              <div className="partner-pills" style={{ marginBlockEnd: '0.6rem' }}>
+                <button
+                  type="button"
+                  className={`partner-pill ${!listOnlyProblematic ? 'active' : ''}`}
+                  onClick={() => setListOnlyProblematic(false)}
+                >
+                  Alle ({allVocabulary.length})
+                </button>
+                <button
+                  type="button"
+                  className={`partner-pill ${listOnlyProblematic ? 'active' : ''}`}
+                  onClick={() => setListOnlyProblematic(true)}
+                >
+                  <AlertTriangle size={13} aria-hidden="true" /> Problematisch ({problematicCount})
+                </button>
+              </div>
               <search>
                 <input
                   type="search"
@@ -873,7 +1021,9 @@ export function VocabularyView({
           </div>
 
           <div className="two-col-grid">
-            {filteredVocab.map((w) => (
+            {filteredVocab.map((w) => {
+              const problematic = isProblematicWord(w);
+              return (
               <article key={w.id} className="panel-card">
                 <div
                   style={{
@@ -881,6 +1031,7 @@ export function VocabularyView({
                     justifyContent: 'space-between',
                     alignItems: 'baseline',
                     gap: '0.5rem',
+                    flexWrap: 'wrap',
                   }}
                 >
                   <div>
@@ -889,9 +1040,19 @@ export function VocabularyView({
                     </span>
                     <span className="vocab-pinyin">{w.pinyin}</span>
                   </div>
-                  <span className="badge badge-emerald">
-                    Aktiv: {w.times_used_actively}x · Verstanden: {w.times_recognized}x
-                  </span>
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {problematic && (
+                      <span className="badge badge-amber">
+                        <AlertTriangle size={12} aria-hidden="true" /> Problematisch
+                      </span>
+                    )}
+                    <span className="badge badge-emerald">
+                      Aktiv: {w.times_used_actively}× · Erkannt: {w.times_recognized}× · Falsch: {w.times_forgotten ?? 0}×
+                    </span>
+                  </div>
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBlockStart: '0.2rem' }}>
+                  Serie: {w.streak} · Nächste Wiederholung: {formatNextReviewDe(w.next_review_at)}
                 </div>
 
                 <div className="vocab-german" style={{ marginBlock: '0.3rem' }}>
@@ -922,7 +1083,8 @@ export function VocabularyView({
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         </>
       )}

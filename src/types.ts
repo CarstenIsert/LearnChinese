@@ -78,7 +78,9 @@ export interface VocabularyWord {
   streak: number;
   times_recognized: number;
   times_used_actively: number;
+  times_forgotten: number;
   next_review_at: string;
+  last_reviewed_at?: string | null;
 }
 
 export interface CurriculumScenario {
