@@ -115,41 +115,6 @@ async function enforceTtsCacheLimit(): Promise<void> {
   }
 }
 
-async function synthesizeMandarinWithGenerateContent(
-  ai: GoogleGenAI,
-  text: string,
-  voiceName: string
-): Promise<Buffer> {
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash-preview-tts',
-    contents: `Read the following Mandarin Chinese word or sentence aloud once, with no extra words: ${text}`,
-    config: {
-      abortSignal: AbortSignal.timeout(15_000),
-      responseModalities: ['AUDIO'],
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: {
-            voiceName,
-          },
-        },
-      },
-    },
-  });
-
-  const parts = response.candidates?.[0]?.content?.parts || [];
-  const audioChunks: Buffer[] = [];
-  for (const part of parts) {
-    if (part.inlineData?.data && part.inlineData.mimeType?.startsWith('audio/')) {
-      audioChunks.push(Buffer.from(part.inlineData.data, 'base64'));
-    }
-  }
-  if (audioChunks.length === 0) {
-    const finishReason = response.candidates?.[0]?.finishReason || 'unknown';
-    throw new Error(`No audio returned from TTS model (finishReason: ${finishReason})`);
-  }
-  return Buffer.concat(audioChunks);
-}
-
 async function synthesizeMandarinWithLive(
   ai: GoogleGenAI,
   liveModel: string,
@@ -290,12 +255,6 @@ async function synthesizeMandarinReliable(
     } catch (err: unknown) {
       errors.push(`live-${attempt}: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }
-
-  try {
-    return await synthesizeMandarinWithGenerateContent(ai, text, voiceName);
-  } catch (err: unknown) {
-    errors.push(`flash-tts: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   throw new Error(`All TTS attempts failed (${errors.join(' | ')})`);
