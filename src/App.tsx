@@ -21,6 +21,7 @@ import {
   AuthUser,
   BootstrapData,
   CurriculumScenario,
+  LearningStats,
   Persona,
   SessionReflection,
   TranscriptTurn,
@@ -460,16 +461,22 @@ export default function App() {
   const handleManualVocabReview = useCallback(
     async (
       simplifiedHanzi: string,
-      outcome: 'used_actively' | 'recognized' | 'forgotten'
+      outcome: 'used_actively' | 'recognized' | 'forgotten',
+      durationSeconds?: number
     ) => {
       try {
         const res = await apiFetch<{
           word: VocabularyWord | null;
           allVocabulary: VocabularyWord[];
           dueVocabulary: VocabularyWord[];
+          stats?: LearningStats;
         }>('/api/vocabulary/review', {
           method: 'POST',
-          body: JSON.stringify({ simplified_hanzi: simplifiedHanzi, outcome }),
+          body: JSON.stringify({
+            simplified_hanzi: simplifiedHanzi,
+            outcome,
+            duration_seconds: durationSeconds,
+          }),
         });
         setData((prev) =>
           prev
@@ -477,6 +484,7 @@ export default function App() {
                 ...prev,
                 allVocabulary: res.allVocabulary,
                 dueVocabulary: res.dueVocabulary,
+                stats: res.stats ?? prev.stats,
               }
             : prev
         );

@@ -173,6 +173,14 @@ export function initDatabase() {
       FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
     );
+
+    CREATE TABLE IF NOT EXISTS study_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL DEFAULT 1,
+      activity_type TEXT NOT NULL DEFAULT 'vocab_trainer',
+      duration_seconds INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Safe schema migrations for existing databases
@@ -200,6 +208,7 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_memory_facts_user_status ON memory_facts(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_persona_episodes_user_persona ON persona_episodes(user_id, persona_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_user_ended_started ON sessions(user_id, ended_at, started_at);
+    CREATE INDEX IF NOT EXISTS idx_study_activity_user_created ON study_activity(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_vocabulary_user_next_review ON vocabulary(user_id, next_review_at);
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at ON auth_sessions(expires_at);
   `);
@@ -639,6 +648,18 @@ export function updateSentenceComplexityPreference(
   ).run(preference, userId);
 }
 
+export function recordStudyActivity(
+  activityType: string,
+  durationSeconds: number,
+  userId = DEFAULT_USER_ID
+): void {
+  const clamped = Math.min(300, Math.max(0, Math.round(durationSeconds)));
+  if (!Number.isFinite(clamped) || clamped <= 0) return;
+  db.prepare(
+    `INSERT INTO study_activity (user_id, activity_type, duration_seconds) VALUES (?, ?, ?)`
+  ).run(userId, activityType, clamped);
+}
+
 export function getLearningStats(userId = DEFAULT_USER_ID) {
   const durationExpr = `CASE WHEN duration_seconds > 0 THEN duration_seconds WHEN ended_at IS NOT NULL THEN MAX(0, CAST((julianday(ended_at) - julianday(started_at)) * 86400 AS INTEGER)) ELSE 0 END`;
 
@@ -657,6 +678,24 @@ export function getLearningStats(userId = DEFAULT_USER_ID) {
   const weekRow = db
     .prepare(
       `SELECT COALESCE(SUM(${durationExpr}), 0) as weekSeconds FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL AND datetime(started_at) >= datetime('now', '-7 days')`
+    )
+    .get(userId) as { weekSeconds: number };
+
+  const activityTotalRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(duration_seconds), 0) as totalSeconds FROM study_activity WHERE user_id = ?`
+    )
+    .get(userId) as { totalSeconds: number };
+
+  const activityTodayRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(duration_seconds), 0) as todaySeconds FROM study_activity WHERE user_id = ? AND date(created_at, 'localtime') = date('now', 'localtime')`
+    )
+    .get(userId) as { todaySeconds: number };
+
+  const activityWeekRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(duration_seconds), 0) as weekSeconds FROM study_activity WHERE user_id = ? AND datetime(created_at) >= datetime('now', '-7 days')`
     )
     .get(userId) as { weekSeconds: number };
 
@@ -682,9 +721,13 @@ export function getLearningStats(userId = DEFAULT_USER_ID) {
   // Compute consecutive learning day streak (UTC/localtime dates)
   const sessionDays = db
     .prepare(
-      `SELECT DISTINCT date(started_at, 'localtime') as day FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL ORDER BY day DESC`
+      `SELECT DISTINCT day FROM (
+         SELECT date(started_at, 'localtime') as day FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL
+         UNION
+         SELECT date(created_at, 'localtime') as day FROM study_activity WHERE user_id = ? AND duration_seconds > 0
+       ) ORDER BY day DESC`
     )
-    .all(userId) as Array<{ day: string }>;
+    .all(userId, userId) as Array<{ day: string }>;
 
   let streakDays = 0;
   if (sessionDays.length > 0) {
@@ -727,9 +770,9 @@ export function getLearningStats(userId = DEFAULT_USER_ID) {
   const sentenceComplexityPreference = profile?.sentence_complexity || 'auto';
 
   return {
-    totalSeconds: totalRow.totalSeconds || 0,
-    todaySeconds: todayRow.todaySeconds || 0,
-    weekSeconds: weekRow.weekSeconds || 0,
+    totalSeconds: (totalRow.totalSeconds || 0) + (activityTotalRow.totalSeconds || 0),
+    todaySeconds: (todayRow.todaySeconds || 0) + (activityTodayRow.todaySeconds || 0),
+    weekSeconds: (weekRow.weekSeconds || 0) + (activityWeekRow.weekSeconds || 0),
     totalSessions,
     totalVocabulary: vocabStats.totalVocabulary || 0,
     newWordsToday: vocabStats.newWordsToday || 0,

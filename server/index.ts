@@ -27,6 +27,7 @@ import {
   getRecentFamilyEpisodesAcrossAll,
   getRecentSessions,
   initDatabase,
+  recordStudyActivity,
   recordVocabularyReview,
   saveOrUpdateVocabulary,
   updateLearnerProfile,
@@ -475,9 +476,10 @@ app.post('/api/vocabulary', (req, res) => {
 
 app.post('/api/vocabulary/review', (req, res) => {
   const userId = req.user?.id ?? DEFAULT_USER_ID;
-  const { simplified_hanzi, outcome } = (req.body || {}) as {
+  const { simplified_hanzi, outcome, duration_seconds } = (req.body || {}) as {
     simplified_hanzi?: unknown;
     outcome?: unknown;
+    duration_seconds?: unknown;
   };
   if (
     typeof simplified_hanzi !== 'string' ||
@@ -488,10 +490,14 @@ app.post('/api/vocabulary/review', (req, res) => {
     return;
   }
   const updated = recordVocabularyReview(simplified_hanzi, outcome, userId);
+  if (typeof duration_seconds === 'number' && Number.isFinite(duration_seconds) && duration_seconds > 0) {
+    recordStudyActivity('vocab_trainer', duration_seconds, userId);
+  }
   res.json({
     word: updated,
     allVocabulary: getAllVocabulary(userId),
     dueVocabulary: getDueVocabulary(500, userId),
+    stats: getLearningStats(userId),
   });
 });
 

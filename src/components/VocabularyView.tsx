@@ -31,7 +31,8 @@ interface VocabularyViewProps {
   onAddVocabulary: (hanzi: string, pinyin: string, german: string) => Promise<void>;
   onReviewVocabulary: (
     simplifiedHanzi: string,
-    outcome: 'used_actively' | 'recognized' | 'forgotten'
+    outcome: 'used_actively' | 'recognized' | 'forgotten',
+    durationSeconds?: number
   ) => Promise<void>;
   onStartVocabQuiz?: (words: VocabularyWord[]) => void;
 }
@@ -243,6 +244,10 @@ export function VocabularyView({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
   const autoStopTimerRef = useRef<number | null>(null);
+  const activeMsRef = useRef<number>(0);
+  const visibleSinceRef = useRef<number | null>(
+    typeof document !== 'undefined' && document.visibilityState === 'visible' ? Date.now() : null
+  );
 
   const stopMediaTracks = () => {
     if (autoStopTimerRef.current !== null) {
@@ -322,6 +327,38 @@ export function VocabularyView({
     (trainerDeck.length > 0 && cardIndex >= trainerDeck.length) ||
     (trainerDeck.length === 0 && sessionCompleted > 0);
 
+  const resetCardTimer = () => {
+    activeMsRef.current = 0;
+    visibleSinceRef.current =
+      typeof document !== 'undefined' && document.visibilityState === 'visible' ? Date.now() : null;
+  };
+
+  useEffect(() => {
+    if (mode !== 'trainer' || !currentCard) {
+      activeMsRef.current = 0;
+      visibleSinceRef.current = null;
+      return;
+    }
+
+    resetCardTimer();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (visibleSinceRef.current !== null) {
+          activeMsRef.current += Date.now() - visibleSinceRef.current;
+          visibleSinceRef.current = null;
+        }
+      } else if (visibleSinceRef.current === null) {
+        visibleSinceRef.current = Date.now();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [mode, currentCard?.id]);
+
   const resetTrainer = (newFilter?: DeckFilter) => {
     if (newFilter) setDeckFilter(newFilter);
     stopMediaTracks();
@@ -335,10 +372,17 @@ export function VocabularyView({
     setPronunciationError('');
     setSessionCompleted(0);
     setSessionKnown(0);
+    resetCardTimer();
   };
 
   const handleRateCard = async (outcome: 'used_actively' | 'recognized' | 'forgotten') => {
     if (!currentCard) return;
+    const now = Date.now();
+    const totalActiveMs =
+      activeMsRef.current + (visibleSinceRef.current !== null ? now - visibleSinceRef.current : 0);
+    const elapsedSeconds = Math.min(180, Math.max(1, Math.round(totalActiveMs / 1000)));
+    resetCardTimer();
+
     stopMediaTracks();
     stopActiveAudio();
     setIsAudioPlaying(false);
@@ -346,7 +390,7 @@ export function VocabularyView({
     setIsRecording(false);
     const cardRemovedOrMoved =
       deckFilter === 'due' || (deckFilter === 'struggling' && outcome !== 'forgotten');
-    await onReviewVocabulary(currentCard.simplified_hanzi, outcome);
+    await onReviewVocabulary(currentCard.simplified_hanzi, outcome, elapsedSeconds);
     setSessionCompleted((c) => c + 1);
     if (outcome === 'used_actively' || outcome === 'recognized') {
       setSessionKnown((k) => k + 1);
