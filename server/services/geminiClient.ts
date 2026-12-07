@@ -15,10 +15,18 @@ export function hasValidApiKey(): boolean {
   return isValidApiKey(getApiKey());
 }
 
-export function getGeminiClient(apiKeyOverride?: string): GoogleGenAI {
+export function getGeminiClient(apiKeyOverride?: string, apiVersion?: string): GoogleGenAI {
   const key = (apiKeyOverride ?? getApiKey()).trim();
   if (!isValidApiKey(key)) {
     throw new Error('GEMINI_API_KEY missing or invalid');
   }
-  return new GoogleGenAI({ apiKey: key });
+  return new GoogleGenAI(apiVersion ? { apiKey: key, apiVersion } : { apiKey: key });
+}
+
+/**
+ * Gemini Multimodal Live API (BidiGenerateContent) is only available on v1beta,
+ * whereas @google/genai 3.x defaults to v1 for standard REST endpoints.
+ */
+export function getGeminiLiveClient(apiKeyOverride?: string): GoogleGenAI {
+  return getGeminiClient(apiKeyOverride, 'v1beta');
 }

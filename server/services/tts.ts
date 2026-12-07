@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { createInMemoryRateLimiter } from '../auth.ts';
-import { getGeminiClient, hasValidApiKey } from './geminiClient.ts';
+import { getGeminiLiveClient, hasValidApiKey } from './geminiClient.ts';
 
 const TTS_CACHE_DIR = path.resolve(process.cwd(), 'data', 'tts-cache');
 const MAX_TTS_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -304,7 +304,7 @@ export async function handleTtsRequest(
   try {
     let synthesisPromise = !forceRefresh ? inFlightTts.get(cacheKey) : undefined;
     if (!synthesisPromise) {
-      const ai = getGeminiClient();
+      const ai = getGeminiLiveClient();
       synthesisPromise = (async () => {
         const pcmBuffer = await synthesizeMandarinReliable(ai, liveModel, rawText, voiceName);
         const leadSilence = Buffer.alloc(4800);

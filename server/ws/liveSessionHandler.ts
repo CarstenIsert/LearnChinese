@@ -28,7 +28,7 @@ import {
   LIVE_TOOLS_DECLARATIONS,
   ONBOARDING_TOOLS_DECLARATIONS,
 } from '../prompts.ts';
-import { getApiKey, getGeminiClient, hasValidApiKey } from '../services/geminiClient.ts';
+import { getApiKey, getGeminiLiveClient, hasValidApiKey } from '../services/geminiClient.ts';
 import { buildWavBase64FromPcm16, computePcm16Rms } from '../services/tts.ts';
 
 const MAX_CONCURRENT_WS_PER_USER = 2;
@@ -290,7 +290,7 @@ export function attachLiveWebSocketServer(server: http.Server, liveModel: string
           userSpeechChunks.length = 0;
           userSpeechBytes = 0;
 
-          const ai = getGeminiClient();
+          const ai = getGeminiLiveClient();
 
           sendToClient({
             type: 'status',
