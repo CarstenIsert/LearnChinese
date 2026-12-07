@@ -277,14 +277,14 @@ export function attachLiveWebSocketServer(server: http.Server, liveModel: string
             sessionStartMs = Date.now();
             toneAnalysisEnabled = Boolean(msg.enableToneAnalysis);
             const openingTopicNote = customTopic
-              ? `Schlage zum Einstieg locker dieses Gesprächsthema vor: "${customTopic}".`
-              : 'Stelle eine einfache, natürliche Einstiegsfrage.';
+              ? `然后自然地聊这个话题：„${customTopic}“。`
+              : '然后问一个简单自然的问题开始聊天。';
             statusText = hasVocabQuiz
               ? `Starte Vokabel-Quiz mit ${persona.name_hanzi} (${vocabQuizWords!.length} Wörter)...`
               : `Verbinde mit ${persona.name_hanzi} (${liveModel})...`;
             greetingText = hasVocabQuiz
-              ? `(System: Das interaktive Vokabel-Quiz beginnt! Begrüße ${getLearnerProfile(userId).name} kurz und freundlich als ${persona.name_hanzi} und starte direkt mit dem 1. Wort der Liste („${vocabQuizWords![0].german}“): Frage nach dem chinesischen Wort und einem kurzen Beispielsatz damit.)`
-              : `(System: Das Gespräch hat begonnen. Begrüße ${getLearnerProfile(userId).name} herzlich auf Chinesisch in deiner Rolle als ${persona.name_hanzi}. ${openingTopicNote})`;
+              ? `(System: 词汇练习开始了！请全程用自然、亲切的中文（普通话）以${persona.name_hanzi}的身份简短问候${getLearnerProfile(userId).name}，然后直接用中文问第1个词：「„${vocabQuizWords![0].german}“ 用中文怎么说？请用这个词说一个短句。」注意：即使说到德语词，也要带自然的中文口音，中文发音必须纯正标准！)`
+              : `(System: 对话开始了。请用自然、亲切的中文（普通话）以${persona.name_hanzi}的身份热情问候${getLearnerProfile(userId).name}。${openingTopicNote})`;
           }
 
           userSpeechChunks.length = 0;
