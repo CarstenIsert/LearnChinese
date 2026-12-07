@@ -62,6 +62,8 @@ function stopActiveAudio() {
   }
 }
 
+const FORGOTTEN_REQUEUE_GAP = 4;
+
 function fisherYatesShuffle<T>(items: T[], seed: number): T[] {
   const copy = [...items];
   let s = (seed || 1) >>> 0;
@@ -292,6 +294,28 @@ export function VocabularyView({
   const [weakRandomIds, setWeakRandomIds] = useState<number[]>(() =>
     pickWeakRandomWords(allVocabulary, 20).map((w) => w.id)
   );
+  const [dueQueueIds, setDueQueueIds] = useState<number[]>(() =>
+    dueVocabulary.map((w) => w.id)
+  );
+
+  useEffect(() => {
+    setDueQueueIds((prev) => {
+      const dueIdSet = new Set(dueVocabulary.map((w) => w.id));
+      const kept = prev.filter((id) => dueIdSet.has(id));
+      const keptSet = new Set(kept);
+      const added = dueVocabulary.filter((w) => !keptSet.has(w.id)).map((w) => w.id);
+      if (kept.length === prev.length && added.length === 0) return prev;
+      return [...kept, ...added];
+    });
+  }, [dueVocabulary]);
+
+  useEffect(() => {
+    if (shuffleSeed > 0) {
+      setDueQueueIds(fisherYatesShuffle(dueVocabulary, shuffleSeed).map((w) => w.id));
+    }
+    // Re-shuffle due queue only when the user triggers a new shuffle seed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shuffleSeed]);
 
   useEffect(() => {
     setWeakRandomIds(pickWeakRandomWords(allVocabulary, weakBatchSize).map((w) => w.id));
@@ -302,7 +326,10 @@ export function VocabularyView({
   const trainerDeck = useMemo(() => {
     let base: VocabularyWord[];
     if (deckFilter === 'due') {
-      base = dueVocabulary.length > 0 ? [...dueVocabulary] : [];
+      const byId = new Map(dueVocabulary.map((w) => [w.id, w]));
+      base = dueQueueIds
+        .map((id) => byId.get(id))
+        .filter((w): w is VocabularyWord => Boolean(w));
     } else if (deckFilter === 'weak_random') {
       const byId = new Map(allVocabulary.map((w) => [w.id, w]));
       base = weakRandomIds
@@ -316,11 +343,11 @@ export function VocabularyView({
       base = [...allVocabulary];
     }
 
-    if (shuffleSeed > 0 && deckFilter !== 'weak_random') {
+    if (shuffleSeed > 0 && deckFilter !== 'weak_random' && deckFilter !== 'due') {
       base = fisherYatesShuffle(base, shuffleSeed);
     }
     return base;
-  }, [allVocabulary, deckFilter, dueVocabulary, shuffleSeed, weakRandomIds]);
+  }, [allVocabulary, deckFilter, dueQueueIds, dueVocabulary, shuffleSeed, weakRandomIds]);
 
   const currentCard = trainerDeck[cardIndex] || null;
   const isDeckDone =
@@ -390,6 +417,17 @@ export function VocabularyView({
     setIsRecording(false);
     const cardRemovedOrMoved =
       deckFilter === 'due' || (deckFilter === 'struggling' && outcome !== 'forgotten');
+    if (deckFilter === 'due' && outcome === 'forgotten') {
+      const forgottenId = currentCard.id;
+      setDueQueueIds((prev) => {
+        const idx = prev.indexOf(forgottenId);
+        if (idx === -1) return prev;
+        const remaining = [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+        const insertAt = Math.min(idx + FORGOTTEN_REQUEUE_GAP, remaining.length);
+        remaining.splice(insertAt, 0, forgottenId);
+        return remaining;
+      });
+    }
     await onReviewVocabulary(currentCard.simplified_hanzi, outcome, elapsedSeconds);
     setSessionCompleted((c) => c + 1);
     if (outcome === 'used_actively' || outcome === 'recognized') {
